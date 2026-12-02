@@ -49,12 +49,15 @@ jobs:
           ls node_modules/@img | grep -q 'sharp-darwin-x64' || { echo "缺少 sharp darwin-x64"; exit 1; }
 
           npm run build
-          npx electron-builder --mac dmg --x64 \
+          # --publish never：CI 里不加这个，electron-builder 会尝试发布并要求 GH_TOKEN
+          npx electron-builder --mac dmg --x64 --publish never \
             --config.mac.forceCodeSigning=false \
             --config.mac.notarize=false
 
           mkdir -p out
-          cp release/*.dmg out/
+          for f in release/*.dmg; do
+            cp "$f" "out/$(basename "${f%.dmg}")-x64.dmg"
+          done
 
       - name: Build arm64 dmg
         run: |
@@ -64,12 +67,14 @@ jobs:
           ls node_modules/@img | grep -q 'sharp-darwin-arm64' || { echo "缺少 sharp darwin-arm64"; exit 1; }
 
           npm run build
-          npx electron-builder --mac dmg --arm64 \
+          npx electron-builder --mac dmg --arm64 --publish never \
             --config.mac.forceCodeSigning=false \
             --config.mac.notarize=false
 
           mkdir -p out
-          cp release/*.dmg out/
+          for f in release/*.dmg; do
+            cp "$f" "out/$(basename "${f%.dmg}")-arm64.dmg"
+          done
 
       - name: List output
         run: ls -lh out
