@@ -41,6 +41,15 @@ jobs:
       - name: Host info
         run: uname -m && sw_vers
 
+      - name: Drop electronDist override
+        run: |
+          # package.json 里写死了 electronDist=node_modules/electron/dist（为了 Windows 离线构建），
+          # 它会让 electron-builder 直接拷 runner 上那份 Electron —— runner 是 Apple 芯片，
+          # 于是 "x64" 包里其实是 arm64 的 Electron.app，Intel Mac 会报「不支持此应用程序」。
+          # 这里只在 CI 运行时删掉，让 electron-builder 按目标架构自己下载。
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));delete p.build.electronDist;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          grep -q electronDist package.json && { echo "electronDist 仍在，退出"; exit 1; } || echo "electronDist 已移除"
+
       - name: Build x64 dmg
         run: |
           set -e
@@ -53,6 +62,12 @@ jobs:
           npx electron-builder --mac dmg --x64 --publish never \
             --config.mac.forceCodeSigning=false \
             --config.mac.notarize=false
+
+          # 校验二进制架构，防止再发出架构不符的包
+          APP=$(find release -maxdepth 2 -name "*.app" | head -n1)
+          echo "检查架构: $APP"
+          file "$APP/Contents/MacOS/"* | tee /tmp/arch.txt
+          grep -q 'x86_64' /tmp/arch.txt || { echo "x64 包里不是 x86_64 二进制"; exit 1; }
 
           mkdir -p out
           for f in release/*.dmg; do
@@ -70,6 +85,11 @@ jobs:
           npx electron-builder --mac dmg --arm64 --publish never \
             --config.mac.forceCodeSigning=false \
             --config.mac.notarize=false
+
+          APP=$(find release -maxdepth 2 -name "*.app" | head -n1)
+          echo "检查架构: $APP"
+          file "$APP/Contents/MacOS/"* | tee /tmp/arch.txt
+          grep -q 'arm64' /tmp/arch.txt || { echo "arm64 包里不是 arm64 二进制"; exit 1; }
 
           mkdir -p out
           for f in release/*.dmg; do
