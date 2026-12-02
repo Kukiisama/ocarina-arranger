@@ -1,7 +1,11 @@
 name: Build macOS dmg
 
 # 手动触发：GitHub 仓库页 → Actions → 左侧「Build macOS dmg」→ Run workflow
-# 产物在本次运行的 Artifacts 里（macos-x64 / macos-arm64），下载后即可分发。
+# 产物在本次运行的 Artifacts 里（macos-dmg，含 x64 与 arm64 两个 dmg）。
+#
+# 为什么不用 macos-14（arm64 runner）：部分仓库用不了 arm64 的托管 runner
+# （会报 "The configuration 'macos-14-arm64-us-default' is not supported"）。
+# 所以改成在一个 macOS runner 上，用 npm 的 --cpu/--os 分两次装依赖，交叉打两个架构。
 on:
   workflow_dispatch:
     inputs:
@@ -15,18 +19,8 @@ permissions:
 
 jobs:
   build:
-    name: dmg (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Intel 机器上跑 x64，Apple 芯片机器上跑 arm64：
-          # 这样 npm install 装到的原生模块（sharp / serialport）和产物架构一致。
-          - runner: macos-13
-            arch: x64
-          - runner: macos-14
-            arch: arm64
+    name: dmg (x64 + arm64)
+    runs-on: macos-latest
 
     env:
       # 没有开发者证书，跳过自动签名（产物是未签名 dmg）
@@ -44,26 +38,46 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install dependencies
-        # 用 install 而不是 ci：仓库里的 package-lock 比较旧，ci 可能直接报不同步
-        run: npm install --no-audit --no-fund
+      - name: Host info
+        run: uname -m && sw_vers
 
-      - name: Build app
-        run: npm run build
-
-      - name: Package dmg
+      - name: Build x64 dmg
         run: |
-          npx electron-builder --mac dmg --${{ matrix.arch }} \
+          set -e
+          # 按目标架构装原生依赖（sharp 是分架构的包，serialport 自带通用二进制）
+          npm install --no-audit --no-fund --os=darwin --cpu=x64
+          ls node_modules/@img | grep -q 'sharp-darwin-x64' || { echo "缺少 sharp darwin-x64"; exit 1; }
+
+          npm run build
+          npx electron-builder --mac dmg --x64 \
             --config.mac.forceCodeSigning=false \
             --config.mac.notarize=false
 
+          mkdir -p out
+          cp release/*.dmg out/
+
+      - name: Build arm64 dmg
+        run: |
+          set -e
+          rm -rf node_modules release
+          npm install --no-audit --no-fund --os=darwin --cpu=arm64
+          ls node_modules/@img | grep -q 'sharp-darwin-arm64' || { echo "缺少 sharp darwin-arm64"; exit 1; }
+
+          npm run build
+          npx electron-builder --mac dmg --arm64 \
+            --config.mac.forceCodeSigning=false \
+            --config.mac.notarize=false
+
+          mkdir -p out
+          cp release/*.dmg out/
+
       - name: List output
-        run: ls -lh release || true
+        run: ls -lh out
 
       - name: Upload dmg
         uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
-          path: release/*.dmg
+          name: macos-dmg
+          path: out/*.dmg
           if-no-files-found: error
           retention-days: 30
