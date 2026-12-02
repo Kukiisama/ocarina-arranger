@@ -1,0 +1,69 @@
+name: Build macOS dmg
+
+# 手动触发：GitHub 仓库页 → Actions → 左侧「Build macOS dmg」→ Run workflow
+# 产物在本次运行的 Artifacts 里（macos-x64 / macos-arm64），下载后即可分发。
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "要构建的 tag 或分支（例如 v1.2.3）"
+        required: true
+        default: "v1.2.3"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: dmg (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Intel 机器上跑 x64，Apple 芯片机器上跑 arm64：
+          # 这样 npm install 装到的原生模块（sharp / serialport）和产物架构一致。
+          - runner: macos-13
+            arch: x64
+          - runner: macos-14
+            arch: arm64
+
+    env:
+      # 没有开发者证书，跳过自动签名（产物是未签名 dmg）
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        # 用 install 而不是 ci：仓库里的 package-lock 比较旧，ci 可能直接报不同步
+        run: npm install --no-audit --no-fund
+
+      - name: Build app
+        run: npm run build
+
+      - name: Package dmg
+        run: |
+          npx electron-builder --mac dmg --${{ matrix.arch }} \
+            --config.mac.forceCodeSigning=false \
+            --config.mac.notarize=false
+
+      - name: List output
+        run: ls -lh release || true
+
+      - name: Upload dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 30
